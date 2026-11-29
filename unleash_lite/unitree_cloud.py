@@ -18,13 +18,14 @@ from curl_cffi import requests as cffi_requests
 
 APP_SIGN_SECRET = "XyvkwK45hp5PHfA8"
 
+_IMPERSONATE_PROFILES = ["chrome131", "chrome133", "chrome124", "safari"]
+
 BASE_URLS = {
     "global": "https://global-robot-api.unitree.com/",
     "cn": "https://robot-api.unitree.com/",
 }
 
-_HEADERS = {
-    "Content-Type": "application/x-www-form-urlencoded",
+_COMMON_HEADERS = {
     "DeviceId": "Samsung/Samsung/SM-S938B/s25ultra/15/35",
     "DevicePlatform": "Android",
     "DeviceModel": "SM-S938B",
@@ -32,6 +33,9 @@ _HEADERS = {
     "AppVersion": "1.14.0",
     "AppLocale": "en_US",
     "Channel": "UMENG_CHANNEL",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate, br",
     "User-Agent": (
         "Mozilla/5.0 (Linux; Android 15; SM-S938B Build/AP4A.250305.002; wv) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 "
@@ -55,14 +59,21 @@ class UnitreeCloud:
         self.device_type = device_type
         self.base_url = BASE_URLS[region]
         self.access_token = access_token
-        self._session = cffi_requests.Session(impersonate="chrome131")
+        self._session = None
+        self._init_session()
 
-    def _headers(self):
+    def _init_session(self, profile=None):
+        if self._session:
+            self._session.close()
+        p = profile or _IMPERSONATE_PROFILES[0]
+        self._session = cffi_requests.Session(impersonate=p)
+
+    def _headers(self, content_type=None):
         ts = str(int(time.time() * 1000))
         nonce = uuid.uuid4().hex
         sign = hashlib.md5(f"{APP_SIGN_SECRET}{ts}{nonce}".encode()).hexdigest()
-        return {
-            **_HEADERS,
+        h = {
+            **_COMMON_HEADERS,
             "AppTimezone": time.strftime("%z") or "UTC",
             "AppTimestamp": ts,
             "AppNonce": nonce,
@@ -70,20 +81,44 @@ class UnitreeCloud:
             "AppName": self.device_type,
             "Token": self.access_token,
         }
+        if content_type:
+            h["Content-Type"] = content_type
+        return h
+
+    def _request(self, method, path, **kwargs):
+        url = self.base_url + path
+        last_resp = None
+        for profile in _IMPERSONATE_PROFILES:
+            self._init_session(profile)
+            for attempt in range(2):
+                resp = getattr(self._session, method)(
+                    url, headers=self._headers(
+                        content_type=kwargs.get("content_type")),
+                    **{k: v for k, v in kwargs.items()
+                       if k not in ("content_type",)})
+                if self._is_waf_challenge(resp) and attempt == 0:
+                    time.sleep(1)
+                    continue
+                break
+            last_resp = resp
+            if not self._is_waf_challenge(resp):
+                break
+        if not last_resp.ok:
+            self._raise_http_error(last_resp, path)
+        return last_resp.json()
 
     def _post(self, path, body=None):
-        url = self.base_url + path
-        resp = self._session.post(url, data=body or {}, headers=self._headers())
-        if not resp.ok:
-            self._raise_http_error(resp, path)
-        return resp.json()
+        return self._request(
+            "post", path, data=body or {},
+            content_type="application/x-www-form-urlencoded")
 
     def _get(self, path, params=None):
-        url = self.base_url + path
-        resp = self._session.get(url, params=params or {}, headers=self._headers())
-        if not resp.ok:
-            self._raise_http_error(resp, path)
-        return resp.json()
+        return self._request("get", path, params=params or {})
+
+    @staticmethod
+    def _is_waf_challenge(resp):
+        ct = resp.headers.get("Content-Type", "")
+        return resp.status_code >= 400 and "text/html" in ct
 
     @staticmethod
     def _raise_http_error(resp, path):
