@@ -18,7 +18,7 @@ from curl_cffi import requests as cffi_requests
 
 APP_SIGN_SECRET = "XyvkwK45hp5PHfA8"
 
-_IMPERSONATE_PROFILES = ["chrome131", "chrome133", "chrome124", "safari"]
+_IMPERSONATE_PROFILES = ["chrome131", "chrome124", "chrome", "safari"]
 
 BASE_URLS = {
     "global": "https://global-robot-api.unitree.com/",
@@ -66,7 +66,10 @@ class UnitreeCloud:
         if self._session:
             self._session.close()
         p = profile or _IMPERSONATE_PROFILES[0]
-        self._session = cffi_requests.Session(impersonate=p)
+        try:
+            self._session = cffi_requests.Session(impersonate=p)
+        except Exception:
+            self._session = cffi_requests.Session(impersonate="chrome")
 
     def _headers(self, content_type=None):
         ts = str(int(time.time() * 1000))
