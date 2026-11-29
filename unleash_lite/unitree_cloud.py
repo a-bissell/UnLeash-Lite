@@ -25,16 +25,16 @@ BASE_URLS = {
 
 _HEADERS = {
     "Content-Type": "application/x-www-form-urlencoded",
-    "DeviceId": "Samsung/Samsung/SM-S931B/s24/14/34",
+    "DeviceId": "Samsung/Samsung/SM-S938B/s25ultra/15/35",
     "DevicePlatform": "Android",
-    "DeviceModel": "SM-S931B",
-    "SystemVersion": "34",
-    "AppVersion": "1.11.4",
+    "DeviceModel": "SM-S938B",
+    "SystemVersion": "35",
+    "AppVersion": "1.14.0",
     "AppLocale": "en_US",
     "Channel": "UMENG_CHANNEL",
     "User-Agent": (
-        "Mozilla/5.0 (Linux; Android 14; SM-S931B Build/AP3A.240905.015.A2; wv) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/127.0.6533.103 "
+        "Mozilla/5.0 (Linux; Android 15; SM-S938B Build/AP4A.250305.002; wv) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 "
         "Mobile Safari/537.36"
     ),
 }
@@ -55,7 +55,7 @@ class UnitreeCloud:
         self.device_type = device_type
         self.base_url = BASE_URLS[region]
         self.access_token = access_token
-        self._session = cffi_requests.Session(impersonate="chrome120")
+        self._session = cffi_requests.Session(impersonate="chrome131")
 
     def _headers(self):
         ts = str(int(time.time() * 1000))
@@ -74,14 +74,27 @@ class UnitreeCloud:
     def _post(self, path, body=None):
         url = self.base_url + path
         resp = self._session.post(url, data=body or {}, headers=self._headers())
-        resp.raise_for_status()
+        if not resp.ok:
+            self._raise_http_error(resp, path)
         return resp.json()
 
     def _get(self, path, params=None):
         url = self.base_url + path
         resp = self._session.get(url, params=params or {}, headers=self._headers())
-        resp.raise_for_status()
+        if not resp.ok:
+            self._raise_http_error(resp, path)
         return resp.json()
+
+    @staticmethod
+    def _raise_http_error(resp, path):
+        try:
+            body = resp.json()
+            detail = body.get("errorMsg") or body.get("msg") or str(body)
+        except Exception:
+            detail = resp.text[:200] if resp.text else "(empty body)"
+        raise UnitreeCloudError(
+            path, resp.status_code,
+            f"HTTP {resp.status_code}: {detail}")
 
     def _check(self, result, action):
         if result.get("code") != 100:
